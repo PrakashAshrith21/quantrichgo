@@ -1,11 +1,16 @@
+// src/routes/devCandle.ts
+
 import { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { onCandle } from "../strategies/engine";
 import { ok, fail } from "../http/response";
+import { onCandle } from "../strategies/engine";
 
 const BodySchema = z.object({
   instrumentToken: z.string().min(3),
   close: z.number().positive(),
+  open: z.number().optional(),
+  high: z.number().optional(),
+  low: z.number().optional(),
   ts: z.string().optional(),
 });
 
@@ -14,7 +19,6 @@ function devEnabled() {
 }
 
 export async function devCandleRoutes(app: FastifyInstance) {
-  // If not enabled, DO NOT register route at all
   if (!devEnabled()) return;
 
   app.post("/dev/candle", async (req: any, reply) => {
@@ -27,9 +31,9 @@ export async function devCandleRoutes(app: FastifyInstance) {
       onCandle({
         instrumentToken: body.instrumentToken,
         ts,
-        open: close,
-        high: close,
-        low: close,
+        open: body.open ?? close,
+        high: body.high ?? close,
+        low: body.low ?? close,
         close,
       });
 

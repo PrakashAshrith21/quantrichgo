@@ -1,42 +1,46 @@
+// src/strategies/store.ts
+
 import { Strategy } from "./types";
 import { strategyFileStore } from "../storage/strategyStore";
 
-const STRATEGIES = new Map<string, Strategy>();
+// ✅ Avoid duplicate module instances under ts-node/nodemon
+const g = globalThis as any;
+const STRATEGIES: Map<string, Strategy> = g.__QX_STRATEGIES__ ?? new Map<string, Strategy>();
+g.__QX_STRATEGIES__ = STRATEGIES;
 
-// ✅ normalize old strategies loaded from disk (backward compatible)
 function normalizeStrategy(s: any): Strategy {
+  // ✅ keep backward compatibility for older strategies.json
   return {
     ...s,
-    // default for older saved strategies.json
+    enabled: Boolean(s.enabled),
+    qty: Number(s.qty),
+    fast: Number(s.fast),
+    slow: Number(s.slow),
     executionMode: (s.executionMode ?? "PAPER") as Strategy["executionMode"],
+    updatedAt: s.updatedAt ?? s.createdAt ?? new Date().toISOString(),
+    createdAt: s.createdAt ?? new Date().toISOString(),
   };
 }
 
-// ✅ set default while loading
-export function initStrategyStore() {
-  const all = strategyFileStore.load();
-
-  for (const s of all as any[]) {
-    const patched = {
-      ...s,
-      executionMode: s.executionMode ?? "PAPER",
-    };
-    STRATEGIES.set(patched.id, patched);
-  }
-
-  // ✅ persist once so file gets upgraded
-  persist();
-}
-
-// ✅ persist to disk after each mutation
 function persist() {
   strategyFileStore.save(Array.from(STRATEGIES.values()));
 }
 
-export function addStrategy(s: Strategy) {
-  // make sure even new ones always have executionMode
-  const normalized = normalizeStrategy(s);
+export function initStrategyStore() {
+  const all = strategyFileStore.load();
+  STRATEGIES.clear();
 
+  for (const s of all as any[]) {
+    const normalized = normalizeStrategy(s);
+    STRATEGIES.set(normalized.id, normalized);
+  }
+
+  // ✅ upgrade file on boot (adds executionMode defaults etc.)
+  persist();
+}
+
+export function addStrategy(s: Strategy) {
+  const normalized = normalizeStrategy(s);
   STRATEGIES.set(normalized.id, normalized);
   persist();
   return normalized;
@@ -57,6 +61,7 @@ export function updateStrategy(id: string, patch: Partial<Strategy>) {
   const updated: Strategy = normalizeStrategy({
     ...s,
     ...patch,
+    id: s.id, // never allow overwrite
     updatedAt: new Date().toISOString(),
   });
 

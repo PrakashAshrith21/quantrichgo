@@ -106,5 +106,27 @@
       "candleTs": "2026-02-03T18:19:15.9600601Z",
       "candleClose": 90
     }
+  },
+  {
+    "id": "sg_c8822e8c68ab",
+    "strategyId": "st_ff8ec1b7d4bb",
+    "ts": "2026-02-06T06:42:06.3244010Z",
+    "signal": "BUY",
+    "price": 120,
+    "reason": "BUY: EMA(3) crossed ABOVE EMA(5)",
+    "meta": {
+      "type": "EMA_CROSS",
+      "instrumentToken": "NSE_EQ|INE669E01016",
+      "fastPeriod": 3,
+      "slowPeriod": 5,
+      "prevRel": "BELOW",
+      "nextRel": "ABOVE",
+      "prevFast": 93.75,
+      "prevSlow": 95.55555555555557,
+      "nextFast": 106.875,
+      "nextSlow": 103.70370370370372,
+      "candleTs": "2026-02-06T06:42:06.3244010Z",
+      "candleClose": 120
+    }
   }
 ]

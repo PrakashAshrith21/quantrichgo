@@ -1,0 +1,176 @@
+// src/backtest/engine.ts
+import crypto from "crypto";
+import { ema } from "../strategies/indicators";
+import { BacktestRequest, BacktestResult, BtCandle, BtTrade, BtTrip, BtPoint } from "./types";
+
+function safeNum(x: any): number {
+  const n = Number(x);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function round2(n: number) {
+  return Number(n.toFixed(2));
+}
+
+function relation(fast: number, slow: number): "ABOVE" | "BELOW" | "EQUAL" {
+  if (fast > slow) return "ABOVE";
+  if (fast < slow) return "BELOW";
+  return "EQUAL";
+}
+
+function applyCosts(price: number, side: "BUY" | "SELL", slippagePct: number, feesPct: number) {
+  const p = safeNum(price);
+  const slip = p * slippagePct;
+  const fee = p * feesPct;
+
+  // BUY => worse fill (higher), SELL => worse fill (lower)
+  const filled =
+    side === "BUY" ? p + slip + fee : Math.max(0, p - slip - fee);
+
+  return filled;
+}
+
+export function runBacktest(req: BacktestRequest): BacktestResult {
+  const s = req.strategy;
+  const candles = Array.isArray(req.candles) ? req.candles.slice() : [];
+
+  const feesPct = safeNum(req.feesPct);
+  const slippagePct = safeNum(req.slippagePct);
+
+  // basic validation (fail-fast)
+  if (!s?.instrumentToken) throw new Error("BT_BAD_STRATEGY: instrumentToken missing");
+  if (safeNum(s.qty) <= 0) throw new Error("BT_BAD_STRATEGY: qty must be > 0");
+  if (safeNum(s.fast) <= 0 || safeNum(s.slow) <= 0) throw new Error("BT_BAD_STRATEGY: fast/slow must be > 0");
+  if (safeNum(s.fast) >= safeNum(s.slow)) throw new Error("BT_BAD_STRATEGY: fast must be < slow");
+  if (candles.length < s.slow + 1) throw new Error("BT_NOT_ENOUGH_CANDLES");
+
+  // sort by time to be deterministic
+  candles.sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
+
+  let lastFast: number | null = null;
+  let lastSlow: number | null = null;
+  let lastRel: "ABOVE" | "BELOW" | "EQUAL" | null = null;
+
+  let inPosition = false;
+  let entryPrice = 0;
+  let entryTs = "";
+
+  const trades: BtTrade[] = [];
+  const trips: BtTrip[] = [];
+
+  let equity = 0;
+  let peak = 0;
+  let maxDdAbs = 0;
+
+  const curve: BtPoint[] = [];
+
+  for (const c of candles) {
+    const close = safeNum((c as BtCandle).close);
+    if (!Number.isFinite(close) || close <= 0) continue;
+
+    const nextFast = ema(lastFast, close, s.fast);
+    const nextSlow = ema(lastSlow, close, s.slow);
+    const nextRel = relation(nextFast, nextSlow);
+
+    // seed phase
+    if (lastRel == null) {
+      lastFast = nextFast;
+      lastSlow = nextSlow;
+      lastRel = nextRel;
+      continue;
+    }
+
+    const crossUp = lastRel === "BELOW" && nextRel === "ABOVE";
+    const crossDownOrNotAbove = nextRel !== "ABOVE";
+
+    // BUY signal
+    if (!inPosition && crossUp) {
+      const filled = applyCosts(close, "BUY", slippagePct, feesPct);
+
+      inPosition = true;
+      entryPrice = filled;
+      entryTs = c.ts;
+
+      trades.push({
+        id: "bt_" + crypto.randomBytes(6).toString("hex"),
+        ts: c.ts,
+        side: "BUY",
+        qty: s.qty,
+        price: round2(filled),
+        reason: "EMA_CROSS_UP",
+        meta: { close, fast: nextFast, slow: nextSlow, rel: nextRel },
+      });
+    }
+
+    // SELL signal (exit)
+    if (inPosition && crossDownOrNotAbove) {
+      const filled = applyCosts(close, "SELL", slippagePct, feesPct);
+
+      inPosition = false;
+
+      const pnl = round2((filled - entryPrice) * s.qty);
+      equity = round2(equity + pnl);
+
+      peak = Math.max(peak, equity);
+      const dd = round2(equity - peak);
+      maxDdAbs = Math.max(maxDdAbs, Math.abs(dd));
+
+      trades.push({
+        id: "bt_" + crypto.randomBytes(6).toString("hex"),
+        ts: c.ts,
+        side: "SELL",
+        qty: s.qty,
+        price: round2(filled),
+        reason: "EMA_CROSS_DOWN",
+        meta: { close, fast: nextFast, slow: nextSlow, rel: nextRel, pnl },
+      });
+
+      trips.push({
+        entryTs,
+        exitTs: c.ts,
+        qty: s.qty,
+        entryPrice: round2(entryPrice),
+        exitPrice: round2(filled),
+        pnl,
+      });
+
+      curve.push({
+        ts: c.ts,
+        equity,
+        peak: round2(peak),
+        drawdown: dd,
+      });
+
+      entryPrice = 0;
+      entryTs = "";
+    }
+
+    lastFast = nextFast;
+    lastSlow = nextSlow;
+    lastRel = nextRel;
+  }
+
+  // metrics
+  const wins = trips.filter((t) => t.pnl > 0).length;
+  const losses = trips.filter((t) => t.pnl < 0).length;
+  const tradesClosed = trips.length;
+  const winRate = tradesClosed ? round2((wins / tradesClosed) * 100) : 0;
+
+  const realizedPnl = curve.length ? curve[curve.length - 1].equity : 0;
+
+  return {
+    strategy: s,
+    summary: {
+      trades: tradesClosed,
+      wins,
+      losses,
+      winRate,
+      realizedPnl: round2(realizedPnl),
+      maxDrawdown: round2(maxDdAbs),
+    },
+    trades,
+    trips,
+    curve,
+  };
+}
+

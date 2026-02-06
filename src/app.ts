@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import formbody from "@fastify/formbody";
 
+import { debugRoutes } from "./routes/debugRoutes";
 import { initPaperStore } from "./paper/paperStore";
 import { initStrategyStore } from "./strategies/store";
 
@@ -29,7 +30,6 @@ import { paperAnalyticsRoutes } from "./routes/paperAnalytics";
 import { devCandleRoutes } from "./routes/devCandle";
 import { liveJournalRoutes } from "./routes/liveJournal";
 
-// ✅ IMPORTANT: file must be src/routes/market.ts exporting marketRoutes
 import { marketRoutes } from "./routes/market";
 
 import { runnerRoutes } from "./routes/runner";
@@ -45,9 +45,9 @@ import { marketDebugRoutes } from "./routes/marketDebug";
 import { journalRoutes } from "./routes/journal";
 import { riskRoutes } from "./routes/risk";
 import { dashboardRoutes } from "./routes/dashboard";
+import { backtestRoutes } from "./routes/backtest";
 
 export async function buildApp() {
-  // init persistent stores BEFORE server starts
   initPaperStore();
   initStrategyStore();
 
@@ -82,7 +82,7 @@ export async function buildApp() {
   await app.register(runnerRoutes);
   await app.register(candleRoutes);
   await app.register(portfolioPerformanceRoutes);
-   await app.register(dashboardRoutes);
+  await app.register(dashboardRoutes);
 
   // debug + analytics + journaling + alerts
   await app.register(marketDebugRoutes);
@@ -93,8 +93,8 @@ export async function buildApp() {
   await app.register(journalRoutes);
   await app.register(riskRoutes);
   await app.register(liveJournalRoutes);
- 
-
+  await app.register(debugRoutes);
+  await app.register(backtestRoutes);
 
   // env debug
   app.get("/debug/env", async () => {
@@ -105,13 +105,5 @@ export async function buildApp() {
       UPSTOX_REDIRECT_URI: process.env.UPSTOX_REDIRECT_URI,
     };
   });
-
   return app;
-   // -------------------------------
-  // DEBUG: print all routes (dev only)
-  // -------------------------------
-  app.get("/debug/routes", async (_req, reply) => {
-    reply.header("Content-Type", "text/plain; charset=utf-8");
-    return app.printRoutes();
-  });
 }

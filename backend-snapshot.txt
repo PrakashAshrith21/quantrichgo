@@ -1,0 +1,695 @@
+===== FILE: .\src\app.ts =====
+import Fastify from "fastify";
+import cors from "@fastify/cors";
+import formbody from "@fastify/formbody";
+
+import { initPaperStore } from "./paper/paperStore";
+import { initStrategyStore } from "./strategies/store";
+
+// core routes
+import { upstoxRoutes } from "./routes/upstox";
+import { healthRoutes } from "./routes/health";
+
+// execution + admin
+import { orderRoutes } from "./routes/orders";
+import { adminRoutes } from "./routes/admin";
+
+// strategies
+import { strategyRoutes } from "./routes/strategies";
+import { strategySignalsRoutes } from "./routes/strategySignals";
+import { runtimeRoutes } from "./routes/strategyRuntime";
+import { strategyDebugRoutes } from "./routes/strategyDebug";
+import { strategyHealthRoutes } from "./routes/strategyHealth";
+import { strategyPerformanceRoutes } from "./routes/strategyPerformance";
+import { strategyTimelineRoutes } from "./routes/strategyTimeline";
+
+// paper + market + runner
+import { paperRoutes } from "./routes/paper";
+import { paperExplainRoutes } from "./routes/paperExplain";
+import { paperAnalyticsRoutes } from "./routes/paperAnalytics";
+import { devCandleRoutes } from "./routes/devCandle";
+import { liveJournalRoutes } from "./routes/liveJournal";
+
+// ✅ IMPORTANT: file must be src/routes/market.ts exporting marketRoutes
+import { marketRoutes } from "./routes/market";
+
+import { runnerRoutes } from "./routes/runner";
+import { candleRoutes } from "./routes/candles";
+import { portfolioPerformanceRoutes } from "./routes/portfolioPerformance";
+
+// alerts + analytics + journal
+import { alertsRoutes } from "./routes/alerts";
+import { analyticsRoutes } from "./routes/analytics";
+import { runnerHealthRoutes } from "./routes/runnerHealth";
+import { paperDebugRoutes } from "./routes/paperDebug";
+import { marketDebugRoutes } from "./routes/marketDebug";
+import { journalRoutes } from "./routes/journal";
+import { riskRoutes } from "./routes/risk";
+import { dashboardRoutes } from "./routes/dashboard";
+
+export async function buildApp() {
+  // init persistent stores BEFORE server starts
+  initPaperStore();
+  initStrategyStore();
+
+  const app = Fastify({ logger: true });
+
+  await app.register(cors, { origin: true });
+  await app.register(formbody);
+
+  // core
+  await app.register(upstoxRoutes);
+  await app.register(healthRoutes);
+
+  // execution + admin
+  await app.register(orderRoutes);
+  await app.register(adminRoutes);
+
+  // strategies
+  await app.register(strategyRoutes);
+  await app.register(strategySignalsRoutes);
+  await app.register(runtimeRoutes);
+  await app.register(strategyDebugRoutes);
+  await app.register(strategyHealthRoutes);
+  await app.register(strategyPerformanceRoutes);
+  await app.register(strategyTimelineRoutes);
+
+  // paper + market + runner
+  await app.register(paperRoutes);
+  await app.register(paperExplainRoutes);
+  await app.register(paperAnalyticsRoutes);
+  await app.register(devCandleRoutes);
+  await app.register(marketRoutes);
+  await app.register(runnerRoutes);
+  await app.register(candleRoutes);
+  await app.register(portfolioPerformanceRoutes);
+   await app.register(dashboardRoutes);
+
+  // debug + analytics + journaling + alerts
+  await app.register(marketDebugRoutes);
+  await app.register(paperDebugRoutes);
+  await app.register(analyticsRoutes);
+  await app.register(runnerHealthRoutes);
+  await app.register(alertsRoutes);
+  await app.register(journalRoutes);
+  await app.register(riskRoutes);
+  await app.register(liveJournalRoutes);
+ 
+
+
+  // env debug
+  app.get("/debug/env", async () => {
+    return {
+      cwd: process.cwd(),
+      PORT: process.env.PORT,
+      UPSTOX_CLIENT_ID: process.env.UPSTOX_CLIENT_ID ? "SET" : "MISSING",
+      UPSTOX_REDIRECT_URI: process.env.UPSTOX_REDIRECT_URI,
+    };
+  });
+
+  return app;
+   // -------------------------------
+  // DEBUG: print all routes (dev only)
+  // -------------------------------
+  app.get("/debug/routes", async (_req, reply) => {
+    reply.header("Content-Type", "text/plain; charset=utf-8");
+    return app.printRoutes();
+  });
+}
+
+
+
+===== FILE: .\src\routes\candles.ts =====
+// src/routes/candles.ts
+
+import { FastifyInstance } from "fastify";
+import { ok } from "../http/response";
+import { getTape } from "../strategies/candleTape";
+
+export async function candleRoutes(app: FastifyInstance) {
+
+  // Raw candle tape (all instruments)
+  app.get("/market/tape", async () => {
+    return ok(getTape());
+  });
+
+  // Filtered candles per instrument (for debugging / charts)
+  app.get("/candles", async (req: any) => {
+    const instrumentToken = String(req.query?.instrumentToken ?? "");
+    const limit = Number(req.query?.limit ?? 50);
+
+    let tape = getTape();
+
+    if (instrumentToken) {
+      tape = tape.filter(c => c.instrumentToken === instrumentToken);
+    }
+
+    const sliced = tape.slice(-Math.max(1, limit));
+
+    return ok(sliced);
+  });
+}
+
+
+
+===== FILE: .\src\routes\strategyRuntime.ts =====
+import { FastifyInstance } from "fastify";
+import { ok } from "../http/response";
+import { listStrategies } from "../strategies/store";
+import { getRuntime } from "../strategies/runtime";
+
+export async function runtimeRoutes(app: FastifyInstance) {
+  app.get("/strategies/runtime", async () => {
+    const strategies = listStrategies();
+
+    const data = strategies.map((s) => {
+      const rt = getRuntime(s.id);
+      return {
+        strategyId: s.id,
+        lastFast: rt.lastFast ?? null,
+        lastSlow: rt.lastSlow ?? null,
+        inPosition: Boolean(rt.inPosition),
+        lastSignal: rt.lastSignal ?? "NONE",
+        lastTs: rt.lastTs ?? null,
+        lastRelation: rt.lastRelation ?? null,
+        cooldownUntil: rt.cooldownUntil ?? null,
+      };
+    });
+
+    return ok(data);
+  });
+}
+
+
+
+===== FILE: .\src\routes\strategySignals.ts =====
+import { FastifyInstance } from "fastify";
+import { listSignals } from "../strategies/signals";
+import { ok } from "../http/response";
+
+export async function strategySignalsRoutes(app: FastifyInstance) {
+
+  app.get("/strategies/:id/signals", async (req: any) => {
+    const strategyId = String(req.params.id);
+    const data = listSignals(strategyId);
+    return ok(data);
+  });
+
+}
+
+
+
+===== FILE: .\src\routes\devCandle.ts =====
+import { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { onCandle } from "../strategies/engine";
+import { ok, fail } from "../http/response";
+
+const BodySchema = z.object({
+  instrumentToken: z.string().min(3),
+  close: z.number().positive(),
+  ts: z.string().optional(),
+});
+
+function devEnabled() {
+  return process.env.ENABLE_DEV_ROUTES === "true";
+}
+
+export async function devCandleRoutes(app: FastifyInstance) {
+  // If not enabled, DO NOT register route at all
+  if (!devEnabled()) return;
+
+  app.post("/dev/candle", async (req: any, reply) => {
+    try {
+      const body = BodySchema.parse(req.body);
+
+      const ts = body.ts ?? new Date().toISOString();
+      const close = body.close;
+
+      onCandle({
+        instrumentToken: body.instrumentToken,
+        ts,
+        open: close,
+        high: close,
+        low: close,
+        close,
+      });
+
+      return ok({ injected: true, instrumentToken: body.instrumentToken, close, ts });
+    } catch (e: any) {
+      return reply.code(400).send(fail("DEV_CANDLE_FAILED", e?.message ?? "Invalid"));
+    }
+  });
+}
+
+
+
+===== FILE: .\src\routes\dashboard.ts =====
+import { FastifyInstance } from "fastify";
+import { ok } from "../http/response";
+
+import { runnerStatus } from "../runner/runner";
+import { listStrategies } from "../strategies/store";
+import { listPaperTrades } from "../paper/paperStore";
+import { buildPortfolioPerformance } from "../paper/portfolioPerformance";
+import { listSignals } from "../strategies/signals";
+import { listAlerts } from "../alerts/alertsStore";
+
+export async function dashboardRoutes(app: FastifyInstance) {
+  app.get("/dashboard/summary", async (req: any) => {
+    const limit = Number(req.query?.limit ?? 10);
+
+    // ---- strategies ----
+    const allStrategies = listStrategies();
+    const activeStrategies = allStrategies.filter((s) => s.enabled);
+
+    // ---- paper trades ----
+    const trades = listPaperTrades();
+
+    // unique strategyIds seen in trades
+    const strategiesSeenInTrades = Array.from(
+      new Set(trades.map((t) => t.strategyId))
+    );
+
+    // ---- portfolio ----
+    const portfolio = buildPortfolioPerformance(trades);
+
+    // ---- signals / alerts ----
+    const signals = listSignals().slice(0, limit);
+    const alerts = listAlerts().slice(0, limit);
+
+    return ok({
+      ts: new Date().toISOString(),
+
+      runner: runnerStatus(),
+
+      // ✅ only ENABLED strategies (for UI)
+      strategies: activeStrategies,
+
+      // ✅ debug / reconciliation helper
+      strategiesSeenInTrades,
+
+      portfolio,
+
+      paper: {
+        recentTrades: trades.slice(0, limit),
+      },
+
+      signals,
+      alerts,
+    });
+  });
+}
+
+
+
+===== FILE: .\src\strategies\engine.ts =====
+import { executeTrade } from "./execute";
+import { Candle, Strategy } from "./types";
+import { listStrategies } from "./store";
+import { ema } from "./indicators";
+import { upsertLastPrice, getPaperPosition } from "../paper/paperStore";
+import { recordCandle } from "./candleTape";
+import { getRuntime, setRuntime } from "./runtime";
+import { recordSignal } from "./signals";
+
+const COOLDOWN_SECONDS = 5; // v1 safety
+
+export function onCandle(c: Candle) {
+  recordCandle(c);
+  upsertLastPrice(c.instrumentToken, c.close);
+
+  const strategies = listStrategies().filter(
+    (s) => s.enabled && s.instrumentToken === c.instrumentToken
+  );
+
+  for (const s of strategies) {
+    if (s.type === "EMA_CROSS") {
+      runEmaCross(s, c).catch((e) => {
+        console.error("[strategy] EMA error:", e);
+      });
+    }
+  }
+}
+
+function relation(fast: number, slow: number): "ABOVE" | "BELOW" | "EQUAL" {
+  if (fast > slow) return "ABOVE";
+  if (fast < slow) return "BELOW";
+  return "EQUAL";
+}
+
+function isInCooldown(rt: ReturnType<typeof getRuntime>): boolean {
+  if (!rt.cooldownUntil) return false;
+  return new Date(rt.cooldownUntil).getTime() > Date.now();
+}
+
+function startCooldown(strategyId: string) {
+  const until = new Date(Date.now() + COOLDOWN_SECONDS * 1000).toISOString();
+  setRuntime(strategyId, { cooldownUntil: until });
+}
+
+async function runEmaCross(s: Strategy, c: Candle) {
+  const rt = getRuntime(s.id);
+
+  // PAPER reconciliation (LIVE uses runtime only)
+  const pos = getPaperPosition(s.id, s.instrumentToken);
+  const shouldInPositionPaper = (pos?.qty ?? 0) > 0;
+
+  if (s.executionMode !== "LIVE") {
+    if (rt.inPosition !== shouldInPositionPaper) {
+      setRuntime(s.id, { inPosition: shouldInPositionPaper });
+    }
+  }
+
+  const prevFast = rt.lastFast;
+  const prevSlow = rt.lastSlow;
+
+  const nextFast = ema(rt.lastFast, c.close, s.fast);
+  const nextSlow = ema(rt.lastSlow, c.close, s.slow);
+  const nextRel = relation(nextFast, nextSlow);
+
+  setRuntime(s.id, {
+    lastFast: nextFast,
+    lastSlow: nextSlow,
+    lastTs: c.ts,
+  });
+
+  // first candle
+  if (!rt.lastRelation) {
+    setRuntime(s.id, { lastRelation: nextRel });
+    return;
+  }
+
+  if (isInCooldown(rt)) {
+    setRuntime(s.id, { lastRelation: nextRel });
+    return;
+  }
+
+  const prevRel = rt.lastRelation;
+
+  const crossUp = prevRel === "BELOW" && nextRel === "ABOVE";
+  const crossDownOrNotAbove = nextRel !== "ABOVE";
+
+  const inPosition =
+    s.executionMode === "LIVE" ? rt.inPosition : shouldInPositionPaper;
+
+  const mustExit = inPosition && crossDownOrNotAbove;
+
+  const metaBase = {
+    type: "EMA_CROSS",
+    instrumentToken: s.instrumentToken,
+    fastPeriod: s.fast,
+    slowPeriod: s.slow,
+    prevRel,
+    nextRel,
+    prevFast: prevFast ?? null,
+    prevSlow: prevSlow ?? null,
+    nextFast,
+    nextSlow,
+    candleTs: c.ts,
+    candleClose: c.close,
+  };
+
+  // BUY
+  if (!inPosition && crossUp) {
+    recordSignal({
+      strategyId: s.id,
+      ts: c.ts,
+      signal: "BUY",
+      price: c.close,
+      reason: `BUY: EMA(${s.fast}) crossed ABOVE EMA(${s.slow})`,
+      meta: metaBase,
+    });
+
+    await executeTrade({
+      strategy: s,
+      side: "BUY",
+      price: c.close,
+      reason: "EMA_CROSS_UP",
+      meta: metaBase,
+    });
+
+    setRuntime(s.id, {
+      inPosition: true,
+      lastSignal: "BUY",
+      lastTs: c.ts,
+      lastRelation: nextRel,
+    });
+
+    startCooldown(s.id);
+    return;
+  }
+
+  // SELL
+  if (mustExit) {
+    recordSignal({
+      strategyId: s.id,
+      ts: c.ts,
+      signal: "SELL",
+      price: c.close,
+      reason: `SELL: EMA(${s.fast}) fell BELOW EMA(${s.slow})`,
+      meta: metaBase,
+    });
+
+    await executeTrade({
+      strategy: s,
+      side: "SELL",
+      price: c.close,
+      reason: "EMA_CROSS_DOWN",
+      meta: metaBase,
+    });
+
+    setRuntime(s.id, {
+      inPosition: false,
+      lastSignal: "SELL",
+      lastTs: c.ts,
+      lastRelation: nextRel,
+    });
+
+    startCooldown(s.id);
+    return;
+  }
+
+  setRuntime(s.id, { lastRelation: nextRel });
+}
+
+
+
+===== FILE: .\src\strategies\runtime.ts =====
+export type StrategyRuntime = {
+  strategyId: string;
+  lastFast: number | null;
+  lastSlow: number | null;
+  inPosition: boolean;
+  lastSignal?: "BUY" | "SELL" | "NONE";
+  lastTs?: string;
+    lastRelation?: "ABOVE" | "BELOW" | "EQUAL";
+  cooldownUntil?: string;
+};
+
+const RT = new Map<string, StrategyRuntime>();
+
+export function getRuntime(strategyId: string): StrategyRuntime {
+  const existing = RT.get(strategyId);
+  if (existing) return existing;
+
+  const fresh: StrategyRuntime = {
+    strategyId,
+    lastFast: null,
+    lastSlow: null,
+    inPosition: false,
+    lastSignal: "NONE",
+  };
+
+  RT.set(strategyId, fresh);
+  return fresh;
+}
+
+export function setRuntime(strategyId: string, patch: Partial<StrategyRuntime>) {
+  const rt = getRuntime(strategyId);
+  const next = { ...rt, ...patch };
+  RT.set(strategyId, next);
+  return next;
+}
+
+export function listRuntimes() {
+  return Array.from(RT.values());
+}
+
+
+
+===== FILE: .\src\strategies\signals.ts =====
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+
+export type StrategySignal = {
+  id: string;
+  strategyId: string;
+  ts: string;
+  signal: "BUY" | "SELL" | "HOLD";
+  price?: number;
+  reason?: string;
+  meta?: any;
+};
+
+const FILE = path.join(process.cwd(), "strategy.signals.json");
+
+let SIGNALS: StrategySignal[] = [];
+
+// load on boot
+if (fs.existsSync(FILE)) {
+  try {
+    SIGNALS = JSON.parse(fs.readFileSync(FILE, "utf8"));
+  } catch {
+    SIGNALS = [];
+  }
+}
+
+function persist() {
+  fs.writeFileSync(FILE, JSON.stringify(SIGNALS, null, 2));
+}
+
+export function recordSignal(input: Omit<StrategySignal, "id">) {
+  const s: StrategySignal = {
+    id: "sg_" + crypto.randomBytes(6).toString("hex"),
+    ...input,
+  };
+
+  SIGNALS.push(s);
+  persist();
+
+  return s;
+}
+
+export function listSignals(strategyId?: string) {
+  if (!strategyId) return SIGNALS.slice().reverse();
+  return SIGNALS.filter((s) => s.strategyId === strategyId).reverse();
+}
+
+
+
+===== FILE: .\src\strategies\store.ts =====
+import { Strategy } from "./types";
+import { strategyFileStore } from "../storage/strategyStore";
+
+const STRATEGIES = new Map<string, Strategy>();
+
+// ✅ normalize old strategies loaded from disk (backward compatible)
+function normalizeStrategy(s: any): Strategy {
+  return {
+    ...s,
+    // default for older saved strategies.json
+    executionMode: (s.executionMode ?? "PAPER") as Strategy["executionMode"],
+  };
+}
+
+// ✅ set default while loading
+export function initStrategyStore() {
+  const all = strategyFileStore.load();
+
+  for (const s of all as any[]) {
+    const patched = {
+      ...s,
+      executionMode: s.executionMode ?? "PAPER",
+    };
+    STRATEGIES.set(patched.id, patched);
+  }
+
+  // ✅ persist once so file gets upgraded
+  persist();
+}
+
+// ✅ persist to disk after each mutation
+function persist() {
+  strategyFileStore.save(Array.from(STRATEGIES.values()));
+}
+
+export function addStrategy(s: Strategy) {
+  // make sure even new ones always have executionMode
+  const normalized = normalizeStrategy(s);
+
+  STRATEGIES.set(normalized.id, normalized);
+  persist();
+  return normalized;
+}
+
+export function getStrategy(id: string) {
+  return STRATEGIES.get(id) ?? null;
+}
+
+export function listStrategies() {
+  return Array.from(STRATEGIES.values());
+}
+
+export function updateStrategy(id: string, patch: Partial<Strategy>) {
+  const s = STRATEGIES.get(id);
+  if (!s) return null;
+
+  const updated: Strategy = normalizeStrategy({
+    ...s,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  });
+
+  STRATEGIES.set(id, updated);
+  persist();
+  return updated;
+}
+
+export function deleteStrategy(id: string) {
+  const s = STRATEGIES.get(id);
+  if (!s) return null;
+
+  STRATEGIES.delete(id);
+  persist();
+  return s;
+}
+
+
+
+===== FILE: .\src\strategies\candleTape.ts =====
+import { Candle } from "./types";
+
+const TAPE: Candle[] = [];
+
+export function recordCandle(c: Candle) {
+  TAPE.unshift(c);
+  if (TAPE.length > 50) TAPE.pop();
+}
+
+export function getTape() {
+  return TAPE;
+}
+
+
+===== FILE: .\src\routes\market.ts =====
+import { FastifyInstance } from "fastify";
+import { ok, fail } from "../http/response";
+import { onCandle } from "../strategies/engine";
+
+export async function marketRoutes(app: FastifyInstance) {
+  // Push ONE candle manually (v1)
+  app.post("/market/candle", async (req: any, reply) => {
+    const c = req.body;
+
+    if (!c?.instrumentToken || !c?.ts || c?.close == null) {
+      return reply.code(400).send(fail("BAD_CANDLE", "Need instrumentToken, ts, close"));
+    }
+
+    onCandle({
+      instrumentToken: String(c.instrumentToken),
+      ts: String(c.ts),
+      open: Number(c.open ?? c.close),
+      high: Number(c.high ?? c.close),
+      low: Number(c.low ?? c.close),
+      close: Number(c.close),
+      // ✅ removed volume for now
+    });
+
+    return ok({ received: true });
+  });
+}
+
+
+

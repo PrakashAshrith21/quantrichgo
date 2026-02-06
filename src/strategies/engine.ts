@@ -1,8 +1,12 @@
+// src/strategies/engine.ts
+
 import { executeTrade } from "./execute";
 import { Candle, Strategy } from "./types";
 import { listStrategies } from "./store";
 import { ema } from "./indicators";
+
 import { upsertLastPrice, getPaperPosition } from "../paper/paperStore";
+
 import { recordCandle } from "./candleTape";
 import { getRuntime, setRuntime } from "./runtime";
 import { recordSignal } from "./signals";
@@ -19,9 +23,7 @@ export function onCandle(c: Candle) {
 
   for (const s of strategies) {
     if (s.type === "EMA_CROSS") {
-      runEmaCross(s, c).catch((e) => {
-        console.error("[strategy] EMA error:", e);
-      });
+      runEmaCross(s, c).catch((e) => console.error("[strategy] EMA error:", e));
     }
   }
 }
@@ -45,11 +47,10 @@ function startCooldown(strategyId: string) {
 async function runEmaCross(s: Strategy, c: Candle) {
   const rt = getRuntime(s.id);
 
-  // PAPER reconciliation (LIVE uses runtime only)
-  const pos = getPaperPosition(s.id, s.instrumentToken);
-  const shouldInPositionPaper = (pos?.qty ?? 0) > 0;
-
+  // ✅ PAPER reconciliation (LIVE uses runtime only)
   if (s.executionMode !== "LIVE") {
+    const pos = getPaperPosition(s.id, s.instrumentToken);
+    const shouldInPositionPaper = (pos?.qty ?? 0) > 0;
     if (rt.inPosition !== shouldInPositionPaper) {
       setRuntime(s.id, { inPosition: shouldInPositionPaper });
     }
@@ -85,16 +86,16 @@ async function runEmaCross(s: Strategy, c: Candle) {
   const crossDownOrNotAbove = nextRel !== "ABOVE";
 
   const inPosition =
-    s.executionMode === "LIVE" ? rt.inPosition : shouldInPositionPaper;
-
-  const mustExit = inPosition && crossDownOrNotAbove;
+    s.executionMode === "LIVE"
+      ? Boolean(rt.inPosition)
+      : Boolean(getPaperPosition(s.id, s.instrumentToken)?.qty);
 
   const metaBase = {
-    type: "EMA_CROSS",
+    type: s.type,
     instrumentToken: s.instrumentToken,
     fastPeriod: s.fast,
     slowPeriod: s.slow,
-    prevRel,
+    prevRel: prevRel ?? null,
     nextRel,
     prevFast: prevFast ?? null,
     prevSlow: prevSlow ?? null,
@@ -115,7 +116,7 @@ async function runEmaCross(s: Strategy, c: Candle) {
       meta: metaBase,
     });
 
-    await executeTrade({
+    const execRes = await executeTrade({
       strategy: s,
       side: "BUY",
       price: c.close,
@@ -123,29 +124,30 @@ async function runEmaCross(s: Strategy, c: Candle) {
       meta: metaBase,
     });
 
-    setRuntime(s.id, {
-      inPosition: true,
-      lastSignal: "BUY",
-      lastTs: c.ts,
-      lastRelation: nextRel,
-    });
-
-    startCooldown(s.id);
-    return;
+    if (execRes?.ok) {
+      setRuntime(s.id, {
+        inPosition: true,
+        lastSignal: "BUY",
+        lastTs: c.ts,
+        lastRelation: nextRel,
+      });
+      startCooldown(s.id);
+      return;
+    }
   }
 
-  // SELL
-  if (mustExit) {
+  // SELL (exit whenever not above)
+  if (inPosition && crossDownOrNotAbove) {
     recordSignal({
       strategyId: s.id,
       ts: c.ts,
       signal: "SELL",
       price: c.close,
-      reason: `SELL: EMA(${s.fast}) fell BELOW EMA(${s.slow})`,
+      reason: `SELL: EMA(${s.fast}) fell BELOW/NOT ABOVE EMA(${s.slow})`,
       meta: metaBase,
     });
 
-    await executeTrade({
+    const execRes = await executeTrade({
       strategy: s,
       side: "SELL",
       price: c.close,
@@ -153,15 +155,16 @@ async function runEmaCross(s: Strategy, c: Candle) {
       meta: metaBase,
     });
 
-    setRuntime(s.id, {
-      inPosition: false,
-      lastSignal: "SELL",
-      lastTs: c.ts,
-      lastRelation: nextRel,
-    });
-
-    startCooldown(s.id);
-    return;
+    if (execRes?.ok) {
+      setRuntime(s.id, {
+        inPosition: false,
+        lastSignal: "SELL",
+        lastTs: c.ts,
+        lastRelation: nextRel,
+      });
+      startCooldown(s.id);
+      return;
+    }
   }
 
   setRuntime(s.id, { lastRelation: nextRel });

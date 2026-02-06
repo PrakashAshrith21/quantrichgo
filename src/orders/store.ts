@@ -32,6 +32,9 @@ export type StoredOrder = {
 
   // who requested this order (strategy)
   strategyId?: string;
+  lastSyncAt?: string;
+lastSyncError?: string;
+syncAttempts?: number;
 };
 
 // ✅ CRITICAL FIX:

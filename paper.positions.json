@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "strategyId": "st_ff8ec1b7d4bb",
+    "instrumentToken": "NSE_EQ|INE669E01016",
+    "qty": 1,
+    "avgPrice": 120,
+    "lastPrice": 80,
+    "unrealizedPnl": -40
+  }
+]

@@ -1,3 +1,4 @@
+// src/brokers/upstox/UpstoxStatusMapper.ts
 import { QxFunds, QxHolding, QxProfile, QxPosition } from "../types";
 
 /* ================= PROFILE ================= */
@@ -73,10 +74,7 @@ export function mapUpstoxHoldings(raw: any): QxHolding[] {
     avgPrice: safeNum(h.average_price),
     lastPrice: safeNum(h.last_price),
     pnl: safeNum(h.pnl),
-    dayChangePct:
-      h.day_change_percentage != null
-        ? safeNum(h.day_change_percentage)
-        : undefined,
+    dayChangePct: h.day_change_percentage != null ? safeNum(h.day_change_percentage) : undefined,
   }));
 }
 
@@ -101,50 +99,56 @@ export function mapUpstoxPositions(raw: any): QxPosition[] {
 
 /* ================= ORDER STATUS ================= */
 
-export type QxOrderSyncStatus =
-  | "OPEN"
-  | "CANCELLED"
-  | "COMPLETE"
-  | "REJECTED"
-  | "UNKNOWN";
+export type QxOrderSyncStatus = "OPEN" | "CANCELLED" | "COMPLETE" | "REJECTED" | "UNKNOWN";
 
 /**
  * Normalize Upstox order status → Quantrich status
  */
 export function mapUpstoxStatus(raw: any): QxOrderSyncStatus {
+  // Typical shapes:
+  // 1) { status: "success", data: { order_status: "complete", ... } }
+  // 2) { data: { status: "complete" } }
+  // 3) { data: [ { status: "complete" } ] }
   const d = raw?.data ?? raw;
 
   const statusRaw =
-    (Array.isArray(d) ? d?.[0]?.status ?? d?.[0]?.order_status : undefined) ??
-    d?.status ??
+    (Array.isArray(d) ? d?.[0]?.order_status ?? d?.[0]?.status : undefined) ??
     d?.order_status ??
-    d?.data?.status ??
-    d?.data?.order_status;
+    d?.status ??
+    d?.data?.order_status ??
+    d?.data?.status;
 
   const s = String(statusRaw ?? "").toUpperCase().trim();
 
+  // OPEN-ish / working states
   if (
     s === "OPEN" ||
+    s === "NEW" ||
+    s === "RECEIVED" ||
     s === "PENDING" ||
     s === "TRIGGER PENDING" ||
     s === "TRIGGER_PENDING" ||
-    s === "RECEIVED"
+    s === "PUT ORDER REQUEST RECEIVED" ||
+    s === "VALIDATION PENDING" ||
+    s === "PLACED"
   ) {
     return "OPEN";
   }
 
+  // FILLED
   if (s === "COMPLETE" || s === "FILLED" || s === "EXECUTED") {
     return "COMPLETE";
   }
 
+  // CANCELLED
   if (s === "CANCELLED" || s === "CANCELED") {
     return "CANCELLED";
   }
 
+  // REJECTED
   if (s === "REJECTED" || s === "CANCEL REJECTED" || s === "CANCEL_REJECTED") {
     return "REJECTED";
   }
 
-  console.log("[status-mapper] unmapped upstox status =", s);
   return "UNKNOWN";
 }

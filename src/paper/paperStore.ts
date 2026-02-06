@@ -1,3 +1,5 @@
+// src/paper/paperStore.ts
+
 import crypto from "crypto";
 import { paperFileStore } from "../storage/paperStoreFile";
 
@@ -10,7 +12,7 @@ export type PaperTrade = {
   price: number;
   ts: string;
 
-  // ✅ v2 journaling fields (optional, backward compatible)
+  // ✅ journaling fields (optional, backward compatible)
   reason?: string;
   meta?: Record<string, any>;
 };
@@ -18,9 +20,9 @@ export type PaperTrade = {
 export type PaperPosition = {
   strategyId: string;
   instrumentToken: string;
-  qty: number;         // net qty
-  avgPrice: number;    // average entry price (for long only v1)
-  lastPrice?: number;  // last mark
+  qty: number; // net qty (long-only v1)
+  avgPrice: number; // avg entry price (long-only)
+  lastPrice?: number; // last mark
   unrealizedPnl?: number;
 };
 
@@ -32,6 +34,15 @@ function key(strategyId: string, instrumentToken: string) {
   return `${strategyId}|${instrumentToken}`;
 }
 
+function safeNum(x: any): number {
+  const n = Number(x);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function round2(n: number) {
+  return Number(n.toFixed(2));
+}
+
 // ✅ init from disk on startup
 export function initPaperStore() {
   const trades = paperFileStore.loadTrades<PaperTrade>();
@@ -39,17 +50,22 @@ export function initPaperStore() {
   const prices = paperFileStore.loadPrices<number>();
 
   TRADES.length = 0;
-  TRADES.push(...trades);
+  if (Array.isArray(trades)) TRADES.push(...trades);
 
   POSITIONS.clear();
-  for (const p of positions) {
-    POSITIONS.set(key(p.strategyId, p.instrumentToken), p);
+  if (Array.isArray(positions)) {
+    for (const p of positions) {
+      if (!p?.strategyId || !p?.instrumentToken) continue;
+      POSITIONS.set(key(p.strategyId, p.instrumentToken), p);
+    }
   }
 
   LAST_PRICE.clear();
-  for (const k of Object.keys(prices)) {
-    const n = Number((prices as any)[k]);
-    if (Number.isFinite(n)) LAST_PRICE.set(k, n);
+  if (prices && typeof prices === "object") {
+    for (const k of Object.keys(prices as any)) {
+      const n = Number((prices as any)[k]);
+      if (Number.isFinite(n)) LAST_PRICE.set(k, n);
+    }
   }
 }
 
@@ -77,15 +93,17 @@ export function listPaperPositions() {
 }
 
 export function upsertLastPrice(instrumentToken: string, price: number) {
-  if (!Number.isFinite(price)) return;
-  LAST_PRICE.set(instrumentToken, price);
+  const px = safeNum(price);
+  if (!instrumentToken || !Number.isFinite(px) || px <= 0) return;
+
+  LAST_PRICE.set(instrumentToken, px);
   persistPrices();
 
   // update unrealized pnl for all positions on that instrument
   for (const p of POSITIONS.values()) {
     if (p.instrumentToken !== instrumentToken) continue;
-    p.lastPrice = price;
-    p.unrealizedPnl = Number(((price - p.avgPrice) * p.qty).toFixed(2));
+    p.lastPrice = px;
+    p.unrealizedPnl = round2((px - safeNum(p.avgPrice)) * safeNum(p.qty));
   }
   persistPositions();
 }
@@ -99,13 +117,19 @@ export function paperBuy(
   reason?: string,
   meta?: Record<string, any>
 ) {
+  const q = Math.max(0, Math.floor(safeNum(qty)));
+  const px = safeNum(price);
+
+  if (!strategyId || !instrumentToken) return;
+  if (q <= 0 || !Number.isFinite(px) || px <= 0) return;
+
   const t: PaperTrade = {
     id: "pt_" + crypto.randomBytes(7).toString("hex"),
     strategyId,
     instrumentToken,
     side: "BUY",
-    qty,
-    price,
+    qty: q,
+    price: px,
     ts: new Date().toISOString(),
     reason,
     meta,
@@ -121,15 +145,19 @@ export function paperBuy(
     POSITIONS.set(k, {
       strategyId,
       instrumentToken,
-      qty,
-      avgPrice: price,
+      qty: q,
+      avgPrice: px,
       lastPrice: LAST_PRICE.get(instrumentToken),
       unrealizedPnl: 0,
     });
   } else {
-    // long-only v1: average up
-    const newQty = existing.qty + qty;
-    const newAvg = ((existing.avgPrice * existing.qty) + (price * qty)) / newQty;
+    // long-only: weighted average
+    const oldQty = safeNum(existing.qty);
+    const newQty = oldQty + q;
+
+    const newAvg =
+      newQty > 0 ? (safeNum(existing.avgPrice) * oldQty + px * q) / newQty : px;
+
     existing.qty = newQty;
     existing.avgPrice = Number(newAvg.toFixed(4));
   }
@@ -146,13 +174,27 @@ export function paperSell(
   reason?: string,
   meta?: Record<string, any>
 ) {
+  const q = Math.max(0, Math.floor(safeNum(qty)));
+  const px = safeNum(price);
+
+  if (!strategyId || !instrumentToken) return;
+  if (q <= 0 || !Number.isFinite(px) || px <= 0) return;
+
+  const k = key(strategyId, instrumentToken);
+  const existing = POSITIONS.get(k);
+
+  // if no position, still record trade for audit? (v1: NO)
+  if (!existing) return;
+
+  const sellQty = Math.min(safeNum(existing.qty), q);
+
   const t: PaperTrade = {
     id: "pt_" + crypto.randomBytes(7).toString("hex"),
     strategyId,
     instrumentToken,
     side: "SELL",
-    qty,
-    price,
+    qty: sellQty,
+    price: px,
     ts: new Date().toISOString(),
     reason,
     meta,
@@ -161,11 +203,7 @@ export function paperSell(
   TRADES.push(t);
   persistTrades();
 
-  const k = key(strategyId, instrumentToken);
-  const existing = POSITIONS.get(k);
-  if (!existing) return;
-
-  existing.qty = Math.max(0, existing.qty - qty);
+  existing.qty = Math.max(0, safeNum(existing.qty) - sellQty);
 
   if (existing.qty === 0) {
     POSITIONS.delete(k);
@@ -175,19 +213,21 @@ export function paperSell(
 }
 
 export function getPaperPosition(strategyId: string, instrumentToken: string) {
-  const k = `${strategyId}|${instrumentToken}`;
+  const k = key(strategyId, instrumentToken);
   return POSITIONS.get(k) ?? null;
 }
+
 export function getPaperTradeById(id: string) {
   return TRADES.find((t) => t.id === id) ?? null;
 }
+
 // ------------------------------
 // B3 exports for performance.ts
 // ------------------------------
 
 // Return all trades (flat list)
 export function getPaperTrades() {
-  return Array.from(TRADES.values()).flat();
+  return TRADES.slice();
 }
 
 // Return all positions (flat list)
