@@ -1,13 +1,20 @@
+# dependencies
 node_modules/
-.env
-*.log
-.strategyStore.json
-.paperStore.*
-strategy.signals.json
+
+# env/secrets
 .env
 .env.*
-alerts.log
+*.token.json
+upstox.token.json
+
+# runtime state / journals / logs
 *.log
-node_modules/
+*.csv
+paper.*.json
+risk.kill.json
+strategy.signals.json
+strategies.json
+
+# build
 dist/
 build/
