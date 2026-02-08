@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "dayKeyIST": "2026-02-08",
+  "config": {
+    "dailyMaxLoss": 5000,
+    "perStrategyMaxLoss": 2500
+  },
+  "totalPnl": 0,
+  "perStrategyPnl": {},
+  "locked": false,
+  "updatedAt": "2026-02-07T18:30:48.618Z"
+}

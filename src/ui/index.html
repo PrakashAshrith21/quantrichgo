@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Quantrich Live</title>
+  <link rel="stylesheet" href="/ui/styles.css" />
+</head>
+
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">Q</div>
+        <div class="brandText">
+          <div class="title">Quantrich</div>
+          <div class="subtitle">Live Control & Monitoring</div>
+        </div>
+      </div>
+
+      <div class="topbarRight">
+        <div class="chips" id="statusChips">
+          <span class="chip chip-muted">Loading…</span>
+        </div>
+
+        <button class="btn btn-ghost" id="themeToggle" title="Toggle theme">
+          <span id="themeIcon">🌙</span>
+          <span class="hide-sm">Theme</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="sidebar">
+        <button class="navItem active" data-tab="dashboard">Dashboard</button>
+        <button class="navItem" data-tab="strategies">Strategies</button>
+        <button class="navItem" data-tab="admin">Admin</button>
+        <button class="navItem" data-tab="timeline">Live Timeline</button>
+      </nav>
+
+      <main class="main">
+        <!-- Dashboard -->
+        <section class="panel" id="tab-dashboard">
+          <div class="grid2">
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Today P&L</div>
+                  <div class="cardSub">Paper / Live / All</div>
+                </div>
+                <select id="pnlMode" class="select">
+                  <option value="all">All</option>
+                  <option value="paper">Paper</option>
+                  <option value="live">Live</option>
+                </select>
+              </div>
+              <div class="kpis" id="pnlKpis"></div>
+            </div>
+
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Risk Status</div>
+                  <div class="cardSub">Kill switch, breakers, live enable</div>
+                </div>
+                <button class="btn btn-ghost" id="refreshBtn">Refresh</button>
+              </div>
+              <div class="kpis" id="riskKpis"></div>
+            </div>
+          </div>
+
+          <div class="grid2">
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Runner / Broker</div>
+                  <div class="cardSub">Upstox token, runner, executor</div>
+                </div>
+              </div>
+              <div class="kpis" id="runnerKpis"></div>
+            </div>
+
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Recent Activity</div>
+                  <div class="cardSub">Most important events first</div>
+                </div>
+                <button class="btn btn-ghost" id="openTimelineBtn">Open Timeline</button>
+              </div>
+              <div class="list" id="recentActivity"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Strategies -->
+        <section class="panel hidden" id="tab-strategies">
+          <div class="panelHead">
+            <div>
+              <h2>Strategies</h2>
+              <p class="muted">Enable/disable, mode switch, quick status.</p>
+            </div>
+            <div class="row">
+              <input id="strategySearch" class="input" placeholder="Search strategy…" />
+              <button class="btn" id="reloadStrategiesBtn">Reload</button>
+            </div>
+          </div>
+
+          <div class="cards" id="strategyCards"></div>
+        </section>
+
+        <!-- Admin -->
+        <section class="panel hidden" id="tab-admin">
+          <div class="panelHead">
+            <div>
+              <h2>Admin Panel</h2>
+              <p class="muted">Danger actions are protected by Admin Key.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="cardHead">
+              <div>
+                <div class="cardTitle">Admin Key</div>
+                <div class="cardSub">Stored only in this browser (localStorage)</div>
+              </div>
+            </div>
+
+            <div class="row">
+              <input id="adminKey" class="input" placeholder="Paste X-ADMIN-KEY here" />
+              <button class="btn" id="saveAdminKeyBtn">Save</button>
+              <button class="btn btn-ghost" id="clearAdminKeyBtn">Clear</button>
+            </div>
+            <div class="hint">⚠️ Do not share your Admin Key. Use a long random string.</div>
+          </div>
+
+          <div class="grid2">
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Kill Switch</div>
+                  <div class="cardSub">Blocks all live placements</div>
+                </div>
+              </div>
+
+              <div class="row">
+                <input id="killReason" class="input" placeholder="Reason (eg: panic_button)" />
+              </div>
+
+              <div class="row">
+                <button class="btn btn-danger" id="killEnableBtn">Enable</button>
+                <button class="btn" id="killDisableBtn">Disable</button>
+              </div>
+
+              <div class="mini" id="killStatus"></div>
+            </div>
+
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Emergency Flatten</div>
+                  <div class="cardSub">Cancel open orders + exit positions</div>
+                </div>
+              </div>
+
+              <div class="row">
+                <input id="flattenReason" class="input" placeholder="Reason (eg: circuit_breaker)" />
+              </div>
+
+              <div class="row">
+                <button class="btn btn-ghost" id="flattenPreviewBtn">Preview</button>
+                <button class="btn btn-danger" id="flattenExecuteBtn">Execute</button>
+              </div>
+
+              <pre class="code" id="flattenOut"></pre>
+            </div>
+          </div>
+
+          <div class="grid2">
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Circuit Breaker</div>
+                  <div class="cardSub">Daily max loss auto-lock</div>
+                </div>
+              </div>
+
+              <div class="row">
+                <input id="cbDailyMaxLoss" class="input" type="number" placeholder="dailyMaxLoss" />
+                <input id="cbPerStrategyMaxLoss" class="input" type="number" placeholder="perStrategyMaxLoss" />
+              </div>
+
+              <div class="row">
+                <button class="btn" id="cbSaveBtn">Save Config</button>
+                <button class="btn btn-ghost" id="cbResetBtn">Reset Today</button>
+              </div>
+
+              <pre class="code" id="cbOut"></pre>
+            </div>
+
+            <div class="card">
+              <div class="cardHead">
+                <div>
+                  <div class="cardTitle">Strategy Breaker</div>
+                  <div class="cardSub">Per-strategy max loss kill</div>
+                </div>
+              </div>
+
+              <div class="row">
+                <input id="sbPerStrategyMaxLoss" class="input" type="number" placeholder="perStrategyMaxLoss" />
+              </div>
+
+              <div class="row">
+                <button class="btn" id="sbSaveBtn">Save Config</button>
+                <button class="btn btn-ghost" id="sbResetBtn">Reset Today</button>
+              </div>
+
+              <div class="row">
+                <input id="sbUnkillId" class="input" placeholder="strategyId to unkill" />
+                <button class="btn" id="sbUnkillBtn">Unkill</button>
+              </div>
+
+              <pre class="code" id="sbOut"></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- Timeline -->
+        <section class="panel hidden" id="tab-timeline">
+          <div class="panelHead">
+            <div>
+              <h2>Live Timeline</h2>
+              <p class="muted">Real-time events (SSE) + latest snapshot.</p>
+            </div>
+            <div class="row">
+              <button class="btn" id="timelineConnectBtn">Connect SSE</button>
+              <button class="btn btn-ghost" id="timelineDisconnectBtn">Disconnect</button>
+              <button class="btn btn-ghost" id="timelineClearBtn">Clear</button>
+
+              <label class="row small">
+                <input id="includeSignals" type="checkbox" checked />
+                Signals
+              </label>
+              <label class="row small">
+                <input id="includeTrades" type="checkbox" checked />
+                Trades
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="cardHead">
+              <div>
+                <div class="cardTitle">Stream</div>
+                <div class="cardSub">Newest on top</div>
+              </div>
+            </div>
+
+            <div class="timeline" id="timeline"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <span class="muted">Quantrich ©</span>
+      <span class="muted">Backend: <code>127.0.0.1:3000</code></span>
+    </footer>
+  </div>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

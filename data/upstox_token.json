@@ -1,0 +1,8 @@
+{
+  "accessToken": "eyJ0eXAiOiJKV1QiLCJrZXlfaWQiOiJza192MS4wIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiI0TENTOFQiLCJqdGkiOiI2OTg2ZGI2NjM1ZTRiZTMxNDcwYzY3YmYiLCJpc011bHRpQ2xpZW50IjpmYWxzZSwiaXNQbHVzUGxhbiI6ZmFsc2UsImlhdCI6MTc3MDQ0NTY3MCwiaXNzIjoidWRhcGktZ2F0ZXdheS1zZXJ2aWNlIiwiZXhwIjoxNzcwNTAxNjAwfQ.VACNWWzQ7oNll5GvvBDssAyq29G4IASvrAqN_0kws3Y",
+  "savedAt": "2026-02-07T06:28:20.298Z",
+  "expiresAt": "2026-02-07T22:00:00.000Z",
+  "meta": {
+    "source": "ADMIN_SET"
+  }
+}

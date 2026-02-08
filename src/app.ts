@@ -1,10 +1,27 @@
+// src/app.ts
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import formbody from "@fastify/formbody";
 
+import { uiRoutes } from "./routes/ui";
+import { uiLiveDashboardRoutes } from "./routes/uiLiveDashboard";
+
+import { liveTimelineStreamRoutes } from "./routes/liveTimelineStream";
+import { liveTimelineRoutes } from "./routes/liveTimeline";
+import { liveDashboardRoutes } from "./routes/liveDashboard";
+import { initUpstoxInstrumentsBFO } from "./brokers/upstox/UpstoxInstrumentsBFO";
+import { beastMonRoutes } from "./routes/beastMon";
+import { initBeastStore } from "./strategies/beastMon/beastStore";
+
+import { adminCircuitBreakerRoutes } from "./routes/adminCircuitBreaker";
+import { adminEmergencyRoutes } from "./routes/adminEmergency";
+import { reconcileRoutes } from "./routes/reconcile";
+import { initLiveTradeStore } from "./trading/liveTradeStore";
+import { liveRoutes } from "./routes/live";
 import { debugRoutes } from "./routes/debugRoutes";
 import { initPaperStore } from "./paper/paperStore";
 import { initStrategyStore } from "./strategies/store";
+import { strategyDrawdownBreakerRoutes } from "./routes/strategyDrawdownBreaker";
 
 // core routes
 import { upstoxRoutes } from "./routes/upstox";
@@ -13,6 +30,8 @@ import { healthRoutes } from "./routes/health";
 // execution + admin
 import { orderRoutes } from "./routes/orders";
 import { adminRoutes } from "./routes/admin";
+import { adminReconcileRoutes } from "./routes/adminReconcile";
+import { adminUpstoxTokenRoutes } from "./routes/adminUpstoxToken";
 
 // strategies
 import { strategyRoutes } from "./routes/strategies";
@@ -48,10 +67,19 @@ import { dashboardRoutes } from "./routes/dashboard";
 import { backtestRoutes } from "./routes/backtest";
 
 export async function buildApp() {
+  const app = Fastify({ logger: true });
+
+  // init stores early (no network)
+  initBeastStore();
   initPaperStore();
   initStrategyStore();
+  initLiveTradeStore();
 
-  const app = Fastify({ logger: true });
+  // init instruments async AFTER logger exists
+  initUpstoxInstrumentsBFO().then(
+    (r) => app.log.info({ r }, "BFO instruments loaded"),
+    (e) => app.log.error({ e }, "BFO instruments load failed")
+  );
 
   await app.register(cors, { origin: true });
   await app.register(formbody);
@@ -63,6 +91,12 @@ export async function buildApp() {
   // execution + admin
   await app.register(orderRoutes);
   await app.register(adminRoutes);
+  await app.register(reconcileRoutes);
+  await app.register(adminReconcileRoutes);
+  await app.register(adminUpstoxTokenRoutes);
+  await app.register(adminEmergencyRoutes);
+  await app.register(adminCircuitBreakerRoutes);
+  await app.register(strategyDrawdownBreakerRoutes);
 
   // strategies
   await app.register(strategyRoutes);
@@ -96,6 +130,15 @@ export async function buildApp() {
   await app.register(debugRoutes);
   await app.register(backtestRoutes);
 
+  // live + beast + dashboards + timeline + UI
+  await app.register(liveRoutes);
+  await app.register(beastMonRoutes);
+  await app.register(liveDashboardRoutes);
+  await app.register(liveTimelineRoutes);
+  await app.register(liveTimelineStreamRoutes);
+  await app.register(uiLiveDashboardRoutes);
+  await app.register(uiRoutes);
+
   // env debug
   app.get("/debug/env", async () => {
     return {
@@ -105,5 +148,6 @@ export async function buildApp() {
       UPSTOX_REDIRECT_URI: process.env.UPSTOX_REDIRECT_URI,
     };
   });
+
   return app;
 }

@@ -75,7 +75,7 @@ export async function executeTrade(args: {
     side,
     qty,
     price: px,
-    strategyId: s.id, // passthrough for linking
+    strategyId: s.id,
   });
 
   return { mode: "LIVE" as const, ok: true, result: res };

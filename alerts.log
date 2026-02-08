@@ -288,3 +288,4 @@
 {"id":"al_dfea1a1ac6b4","at":"2026-01-31T13:47:27.604Z","level":"ERROR","code":"RUNNER_ERROR_REPEATING","message":"Runner error repeating: timeout of 15000ms exceeded","meta":{"repeats":3}}
 {"id":"al_c51d54ab21a4","at":"2026-02-03T18:03:28.803Z","level":"ERROR","code":"RUNNER_ERROR_REPEATING","message":"Runner error repeating: getaddrinfo ENOTFOUND api.upstox.com","meta":{"repeats":3}}
 {"id":"al_7febef62831f","at":"2026-02-03T18:03:49.021Z","level":"ERROR","code":"UPSTOX_UNAUTHORIZED","message":"Upstox returned 401 Unauthorized","meta":{"hint":"Reconnect /broker/upstox/connect or verify Authorization header uses Bearer token"}}
+{"id":"al_be7f863438bd","at":"2026-02-07T12:33:12.017Z","level":"ERROR","code":"UPSTOX_UNAUTHORIZED","message":"Upstox returned 401 Unauthorized","meta":{"hint":"Reconnect /broker/upstox/connect or verify Authorization header uses Bearer token"}}

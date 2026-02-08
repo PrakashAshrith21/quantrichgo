@@ -1,3 +1,4 @@
+// src/strategies/runner.ts
 import {
   markTick,
   markLtpOk,
@@ -8,10 +9,12 @@ import {
 } from "../runner/health";
 
 import { pushAlert } from "../alerts/alertsStore";
-import { listStrategies } from "../strategies/store";
-import { onCandle } from "../strategies/engine";
+import { listStrategies } from "./store";
+import { onCandle } from "./engine";
 import { fetchUpstoxLtp, extractLtp } from "../brokers/upstox/UpstoxMarket";
-import { canRun, recordFailure, recordSuccess, BackoffState } from "../runner/backoff";
+import { canRun, recordFailure, recordSuccess, BackoffState } from "./backoff";
+
+import { onBeastSpotTick } from "./beastMon/liveBeastRuntime";
 
 let RUNNER_ON = false;
 let TIMER: NodeJS.Timeout | null = null;
@@ -67,35 +70,56 @@ export function startRunner() {
 
         if (close == null) {
           markLtpNull();
-          // null LTP is not a failure; just skip
           continue;
         }
 
         markLtpOk();
         recordSuccess(st);
 
+        const tsIso = new Date().toISOString();
+
+        // Existing pipeline
         onCandle({
           instrumentToken,
-          ts: new Date().toISOString(),
+          ts: tsIso,
           open: close,
           high: close,
           low: close,
           close,
         });
+
+        // ✅ Beast hook: only for configured SPOT instrument token
+        const beastSpot = String(process.env.BEAST_SPOT_INSTRUMENT_TOKEN || "");
+        if (beastSpot && instrumentToken === beastSpot) {
+          try {
+            await onBeastSpotTick({
+              spotInstrumentToken: instrumentToken,
+              ltp: close,
+              tsIso,
+            });
+          } catch (e: any) {
+            // Beast must never crash runner
+            pushAlert({
+              level: "WARN",
+              code: "BEAST_RUNTIME_ERROR",
+              message: e?.message ?? "Beast runtime failed",
+              meta: { instrumentToken },
+            });
+          }
+        }
       } catch (e: any) {
         const msg = e?.message ?? "LTP_FETCH_FAILED";
         markError(msg);
 
         const status = e?.response?.status;
 
-        // Detect Upstox auth failure
         if (status === 401) {
           pushAlert({
             level: "ERROR",
             code: "UPSTOX_UNAUTHORIZED",
             message: "Upstox returned 401 Unauthorized",
             meta: {
-              hint: "Reconnect /broker/upstox/connect (token expired) then start runner again",
+              hint: "Set token via /admin/upstox/token then start runner again",
               instrumentToken,
             },
           });
@@ -104,7 +128,6 @@ export function startRunner() {
           return;
         }
 
-        // transient failure -> backoff
         const waitMs = recordFailure(st);
 
         pushAlert({

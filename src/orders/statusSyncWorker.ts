@@ -4,6 +4,7 @@ import { fetchUpstoxOrderStatus } from "../brokers/upstox/UpstoxOrderStatus";
 import { mapUpstoxStatus } from "../brokers/upstox/UpstoxStatusMapper";
 import { applyLiveFill } from "../trading/livePositionStore";
 import { onStrategyLiveFill } from "../strategies/liveFillHook";
+import { addAppliedDelta, clearAppliedQty, getAppliedQty } from "./fillLedger";
 
 function safeNum(x: any): number {
   const n = Number(x);
@@ -11,34 +12,34 @@ function safeNum(x: any): number {
 }
 
 /**
- * Best-effort: derive filled qty/price from Upstox order details response.
- * If not present, falls back to normalized order.
+ * Extract total filled qty + average price.
+ * IMPORTANT: filledQtyTotal MUST represent "total filled so far", not requested quantity.
  */
-function extractFillFromUpstox(raw: any): { qty?: number; price?: number } {
+function extractFillFromUpstox(raw: any): { filledQtyTotal?: number; avgPrice?: number } {
   const d = raw?.data ?? raw;
+  const row = Array.isArray(d) ? d?.[0] : d;
 
-  // Upstox responses vary; try common field names
   const avg =
-    d?.average_price ??
-    d?.avg_price ??
-    d?.traded_price ??
-    d?.price ??
-    d?.order_price;
+    row?.average_price ??
+    row?.avg_price ??
+    row?.traded_price ??
+    row?.averagePrice ??
+    row?.price;
 
   const filledQty =
-    d?.filled_quantity ??
-    d?.filled_qty ??
-    d?.filledQuantity ??
-    d?.traded_quantity ??
-    d?.traded_qty ??
-    d?.quantity;
+    row?.filled_quantity ??
+    row?.filled_qty ??
+    row?.filledQuantity ??
+    row?.traded_quantity ??
+    row?.traded_qty ??
+    row?.tradedQuantity;
 
-  const price = safeNum(avg);
-  const qty = safeNum(filledQty);
+  const avgPrice = safeNum(avg);
+  const filledQtyTotal = safeNum(filledQty);
 
   return {
-    price: Number.isFinite(price) && price > 0 ? price : undefined,
-    qty: Number.isFinite(qty) && qty > 0 ? qty : undefined,
+    avgPrice: avgPrice > 0 ? avgPrice : undefined,
+    filledQtyTotal: filledQtyTotal > 0 ? filledQtyTotal : undefined,
   };
 }
 
@@ -46,7 +47,6 @@ let RUNNING = false;
 
 export function startStatusSyncWorker() {
   setInterval(async () => {
-    // prevent overlapping runs if one cycle is slow
     if (RUNNING) return;
     RUNNING = true;
 
@@ -59,64 +59,79 @@ export function startStatusSyncWorker() {
           const statusRaw = await fetchUpstoxOrderStatus(o.brokerOrderId!);
           const qxStatus = mapUpstoxStatus(statusRaw);
 
-          if (qxStatus === "OPEN") {
-            if (o.state !== "OPEN") transition(o.orderId, "OPEN");
-            continue;
-          }
-
+          // 1) terminal states => transition + clear ledger record
           if (qxStatus === "CANCELLED") {
             if (o.state !== "CANCELLED") transition(o.orderId, "CANCELLED");
+            clearAppliedQty(o.orderId);
             continue;
           }
 
           if (qxStatus === "REJECTED") {
             if (o.state !== "BROKER_REJECTED") transition(o.orderId, "BROKER_REJECTED");
+            clearAppliedQty(o.orderId);
             continue;
           }
 
-          // ✅ IMPORTANT: mark FILLED exactly once + apply fills once
-          if (qxStatus === "COMPLETE") {
-            if (o.state === "FILLED") continue;
+          // 2) OPEN-ish
+          if (qxStatus === "OPEN") {
+            if (o.state !== "OPEN") transition(o.orderId, "OPEN");
+            // do not continue; partial fills can happen while OPEN
+          }
 
-            // 1) transition FIRST so this order stops being polled
-            transition(o.orderId, "FILLED");
+          // 3) apply fill DELTA (partial fill + restart-safe idempotency)
+          if (o.strategyId) {
+            const side = String(o.normalized?.side ?? "BUY") as "BUY" | "SELL";
+            const instrumentToken = String(o.normalized?.instrumentToken ?? "");
+            const normQty = safeNum(o.normalized?.qty ?? 0);
 
-            // 2) apply live fill bookkeeping (strategy + live position store)
-            if (o.strategyId) {
-              const side = String(o.normalized?.side ?? "BUY") as "BUY" | "SELL";
+            const brokerFill = extractFillFromUpstox(statusRaw);
+            const filledTotal = brokerFill.filledQtyTotal;
+            const avgPrice = brokerFill.avgPrice;
 
-              const normQty = safeNum(o.normalized?.qty ?? 0);
-              const normPrice = safeNum(o.normalized?.price ?? 0);
-              const instrumentToken = String(o.normalized?.instrumentToken ?? "");
+            if (instrumentToken && filledTotal && avgPrice) {
+              // clamp to requested qty if available (defensive)
+              const total = normQty > 0 ? Math.min(filledTotal, normQty) : filledTotal;
 
-              const brokerFill = extractFillFromUpstox(statusRaw);
-              const qty = brokerFill.qty ?? normQty;
-              const price = brokerFill.price ?? normPrice;
+              const applied = getAppliedQty(o.orderId);
+              const delta = total - applied;
 
-              if (instrumentToken && qty > 0 && Number.isFinite(price) && price > 0) {
+              if (delta > 0) {
+                // apply to position store (single source of live qty)
                 applyLiveFill({
                   strategyId: o.strategyId,
                   instrumentToken,
                   side,
-                  qty,
-                  price,
+                  qty: delta,
+                  price: avgPrice,
                 });
 
-                onStrategyLiveFill({
-                  strategyId: o.strategyId,
-                  side,
-                  ts: new Date().toISOString(),
-                });
+                // persist applied delta (restart safe)
+                addAppliedDelta(o.orderId, delta, o.brokerOrderId);
+
+                // strategy notification
+                try {
+                  onStrategyLiveFill({
+                    strategyId: o.strategyId,
+                    side,
+                    ts: new Date().toISOString(),
+                  } as any);
+                } catch {
+                  // never break fill accounting
+                }
               }
             }
+          }
 
+          // 4) COMPLETE => mark FILLED (and clear ledger entry to avoid growth)
+          if (qxStatus === "COMPLETE") {
+            if (o.state !== "FILLED") transition(o.orderId, "FILLED");
+            clearAppliedQty(o.orderId);
             continue;
           }
 
-          // UNKNOWN => do nothing, keep watching
-        } catch (e: any) {
-          // IMPORTANT: do NOT mark FAILED on transient sync errors.
-          // Keep the order in a watchable state; it will retry next tick.
+          // UNKNOWN => keep watching
+        } catch {
+          // transient error => ignore; retry next tick
           continue;
         }
       }

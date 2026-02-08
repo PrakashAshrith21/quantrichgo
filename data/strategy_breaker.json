@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "dayKeyIST": "2026-02-07",
+  "config": {
+    "perStrategyMaxLoss": 1500,
+    "autoFlattenOnKill": true
+  },
+  "perStrategyPnl": {},
+  "killedByBreaker": {},
+  "updatedAt": "2026-02-07T18:11:14.976Z"
+}

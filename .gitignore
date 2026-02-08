@@ -4,3 +4,10 @@ node_modules/
 .strategyStore.json
 .paperStore.*
 strategy.signals.json
+.env
+.env.*
+alerts.log
+*.log
+node_modules/
+dist/
+build/

@@ -5,13 +5,13 @@ import { ok, fail } from "../http/response";
 
 import { validateOrder } from "../orders/validate";
 import { riskCheck } from "../orders/riskGate";
-import { buildUpstoxPayload } from "../orders/brokerPayload";
 
+import { assertBreakerAllowed } from "../orders/circuitBreakerGate";
+import { assertKillSwitchAllowed } from "../orders/killSwitchGate";
 import { createOrder, transition, getOrder, listOrders } from "../orders/store";
 
 import { cancelUpstoxOrder } from "../brokers/upstox/UpstoxCancel";
 import { fetchUpstoxOrderStatus } from "../brokers/upstox/UpstoxOrderStatus";
-import { mapUpstoxStatus } from "../brokers/upstox/UpstoxStatusMapper";
 
 export async function orderRoutes(app: FastifyInstance) {
   app.get("/orders", async () => ok(listOrders()));
@@ -23,26 +23,29 @@ export async function orderRoutes(app: FastifyInstance) {
     return ok(o);
   });
 
+  // ✅ PREVIEW is SAFE: do NOT block it with kill switch
   app.post("/orders/preview", async (req: any, reply) => {
     try {
       const normalized = validateOrder(req.body);
       const risk = riskCheck(normalized);
-      const payload = buildUpstoxPayload(normalized);
 
       return ok({
         normalized,
         warnings: risk.warnings,
         risk: { passed: risk.passed, reasons: risk.reasons },
-        brokerPayload: payload,
       });
     } catch (e: any) {
       return reply.code(400).send(fail("ORDER_PREVIEW_FAILED", e?.message ?? "Invalid order"));
     }
   });
 
-  // ✅ LIVE PLACE -> QUEUED for Executor
+  // ✅ LIVE PLACE -> QUEUED for Executor (MUST be blocked by kill switch)
   app.post("/orders/place", async (req: any, reply) => {
     try {
+      // ✅ Kill switch hard gate: block ALL live placements
+      assertBreakerAllowed();
+      assertKillSwitchAllowed();
+
       const strategyId = req.body?.strategyId ? String(req.body.strategyId) : undefined;
 
       const normalized = validateOrder(req.body);
@@ -66,10 +69,13 @@ export async function orderRoutes(app: FastifyInstance) {
 
       return ok(getOrder(orderId));
     } catch (e: any) {
-      return reply.code(400).send(fail("ORDER_PLACE_FAILED", e?.message ?? "Invalid order"));
+      // ✅ preserve thrown status codes (e.g., 423 from kill switch)
+      const status = Number(e?.statusCode ?? 400);
+      return reply.code(status).send(fail("ORDER_PLACE_FAILED", e?.message ?? "Invalid order"));
     }
   });
 
+  // ✅ DRY RUN is SAFE: allow even when kill switch enabled
   app.post("/orders/dry-run", async (req: any, reply) => {
     try {
       const strategyId = req.body?.strategyId ? String(req.body.strategyId) : undefined;
@@ -114,19 +120,13 @@ export async function orderRoutes(app: FastifyInstance) {
 
     try {
       const status = await fetchUpstoxOrderStatus(o.brokerOrderId);
-      const qxStatus = mapUpstoxStatus(status);
-
-      if (qxStatus === "COMPLETE") transition(orderId, "FILLED");
-      if (qxStatus === "CANCELLED") transition(orderId, "CANCELLED");
-      if (qxStatus === "OPEN") transition(orderId, "OPEN");
-      if (qxStatus === "REJECTED") transition(orderId, "BROKER_REJECTED");
-
-      return ok({ broker: status, qxStatus });
+      return ok({ broker: status });
     } catch (e: any) {
       return reply.code(400).send(fail("BROKER_STATUS_FAILED", e?.message ?? "Failed"));
     }
   });
 
+  // ✅ Cancel is RISK-REDUCING: allow even when kill switch is ON
   app.post("/orders/:orderId/cancel", async (req: any, reply) => {
     const orderId = String(req.params.orderId);
     const o = getOrder(orderId);

@@ -1,7 +1,9 @@
+// src/trading/livePositionStore.ts
+
 import { recordLiveTrade } from "./liveTradeStore";
 
-type LivePosition = {
-  strategyId: string;
+export type LivePosition = {
+  strategyId: string; // "BROKER" for reconciled positions
   instrumentToken: string;
   qty: number;
   avgPrice: number;
@@ -19,6 +21,75 @@ function safeNum(x: any): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+// ✅ Read APIs
+// Return copies (prevents accidental mutation of internal state)
+export function listLivePositions(): LivePosition[] {
+  return Array.from(POS.values()).map((p) => ({ ...p }));
+}
+
+export function getLivePosition(
+  strategyId: string,
+  instrumentToken: string
+): LivePosition | undefined {
+  const p = POS.get(key(strategyId, instrumentToken));
+  return p ? { ...p } : undefined;
+}
+
+// Keep old name (used by other modules)
+export function clearLivePositions() {
+  POS.clear();
+}
+
+/**
+ * ✅ Used by startup reconciliation.
+ * Overwrites ALL in-memory positions with the broker snapshot.
+ */
+export function setLivePositionsFromBrokerSnapshot(args: {
+  strategyId?: string; // default "BROKER"
+  positions: Array<{
+    instrumentToken: string;
+    qty: number;
+    avgPrice: number;
+    entryTs?: string;
+  }>;
+}) {
+  const strategyId = args.strategyId ?? "BROKER";
+
+  // wipe all old positions for strategyId
+  for (const k of Array.from(POS.keys())) {
+    if (k.startsWith(strategyId + "::")) POS.delete(k);
+  }
+
+  for (const p of args.positions) {
+    const instrumentToken = String(p.instrumentToken ?? "");
+    const qty = safeNum(p.qty);
+    const avgPrice = safeNum(p.avgPrice);
+
+    if (!instrumentToken) continue;
+    if (!Number.isFinite(qty) || qty === 0) continue;
+
+    POS.set(key(strategyId, instrumentToken), {
+      strategyId,
+      instrumentToken,
+      qty,
+      avgPrice: Number.isFinite(avgPrice) ? avgPrice : 0,
+      entryTs: p.entryTs,
+    });
+  }
+}
+
+/**
+ * ✅ Flatten helper: remove a single position key (used after full exit if desired).
+ * Not required for correctness; safe utility.
+ */
+export function deleteLivePosition(strategyId: string, instrumentToken: string) {
+  POS.delete(key(strategyId, instrumentToken));
+}
+
+/**
+ * Apply a broker fill to in-memory positions and record realized trade on SELL.
+ * This is called from statusSyncWorker.
+ */
 export function applyLiveFill(args: {
   strategyId: string;
   instrumentToken: string;
